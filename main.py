@@ -1,169 +1,224 @@
+"""
+Python 并发模型深度对比专题
+
+本项目提供了 threading、multiprocessing、asyncio 三种并发模型的完整对比：
+
+1. 底层原理讲解
+2. 性能对比测试
+3. 工程化代码模板
+4. 详细选型建议
+
+运行方式:
+    python main.py          # 运行完整对比测试
+    python main.py quick    # 运行快速测试
+    python main.py template # 查看工程化模板使用方法
+"""
+
 import multiprocessing
 import sys
-from utils import get_system_info, BenchmarkRunner
-from threading_benchmark import run_threading_benchmarks
-from multiprocessing_benchmark import run_multiprocessing_benchmarks
-from asyncio_benchmark import run_asyncio_benchmarks
+from typing import List, Optional
+
+from core.metrics import SystemInfo
+from framework.runner import ConcurrencyFramework, TestScenario
+from framework.reporter import ComparisonReporter, ReportFormat
 
 
-def print_comparison_report():
-    report = """
-================================================================================
-Python 并发模型对比报告
-================================================================================
+def run_quick_test():
+    """快速测试 - 验证所有模型正常运行"""
+    print("\n" + "="*100)
+    print("快速验证测试")
+    print("="*100)
+    
+    framework = ConcurrencyFramework()
+    
+    print(f"\n可用并发模型: {framework.available_models}")
+    
+    print(f"\n系统信息:")
+    info = SystemInfo.collect()
+    print(f"  Python: {info.python_version}")
+    print(f"  CPU Cores: {info.cpu_count}")
+    print(f"  Platform: {info.platform}")
+    
+    print("\n执行简单测试 (5 任务, 轻量级)...")
+    
+    report = framework.run_full_comparison(num_tasks=5)
+    
+    reporter = ComparisonReporter(report)
+    reporter.print_report(ReportFormat.CONSOLE)
 
-一、底层原理对比
 
-1. GIL（全局解释器锁）机制
+def run_full_comparison():
+    """完整对比测试"""
+    print("\n" + "="*100)
+    print("Python 并发模型完整对比测试")
+    print("="*100)
+    
+    framework = ConcurrencyFramework()
+    
+    print(f"\n【模型信息】")
+    for model_name in framework.available_models:
+        info = framework.get_model_info(model_name)
+        if info:
+            print(f"\n  {model_name}:")
+            print(f"    描述: {info.description}")
+            print(f"    GIL 影响: {info.gil_impact}")
+            print(f"    上下文切换: {info.context_switch_cost}")
+            print(f"    内存模型: {info.memory_model}")
+            print(f"    适用场景: {', '.join(info.typical_use_cases)}")
+    
+    print(f"\n{'='*100}")
+    print("执行性能测试...")
+    print("="*100)
+    
+    report = framework.run_full_comparison(num_tasks=10)
+    
+    reporter = ComparisonReporter(report)
+    reporter.print_report(ReportFormat.CONSOLE)
+
+
+def run_scaling_test():
+    """并发规模扩展测试"""
+    print("\n" + "="*100)
+    print("并发规模扩展测试")
+    print("="*100)
+    
+    framework = ConcurrencyFramework()
+    
+    concurrency_levels = [10, 50, 100]
+    
+    print(f"\n测试不同并发规模下的性能表现: {concurrency_levels}")
+    
+    for level in concurrency_levels:
+        print(f"\n{'='*60}")
+        print(f"并发规模: {level} 任务")
+        print("="*60)
+        
+        result = framework.run_benchmark(
+            scenario=TestScenario.IO_BOUND,
+            num_tasks=level,
+            io_delay=0.05,
+        )
+        
+        for bench in result.benchmark_results:
+            print(f"  {bench.model_name:15} -> "
+                  f"时间: {bench.performance.total_time:.4f}s, "
+                  f"吞吐量: {bench.performance.throughput:.2f} 任务/s")
+
+
+def show_template_usage():
+    """展示工程化模板使用方法"""
+    print("\n" + "="*100)
+    print("工程化代码模板使用指南")
+    print("="*100)
+    
+    print("""
+本项目提供了三个可直接使用的工程化模板:
+
+1. Web 服务模板 (templates/web_server.py)
    ┌─────────────────────────────────────────────────────────────────┐
-   │ threading: 受 GIL 限制，同一时间只有一个线程执行 Python 字节码    │
-   │            但在 IO 等待时会释放 GIL                               │
-   ├─────────────────────────────────────────────────────────────────┤
-   │ multiprocessing: 每个进程有独立的 GIL，真正实现多核并行计算       │
-   │                  无 GIL 竞争问题                                   │
-   ├─────────────────────────────────────────────────────────────────┤
-   │ asyncio: 单线程执行，事件循环在用户态调度，不涉及 GIL 切换        │
-   │         完全在用户态管理并发，开销最小                              │
+   │ AsyncWebServerTemplate  - 基于 Asyncio 的高性能 Web 服务        │
+   │ ThreadedWebServerTemplate - 基于 Threading 的传统 Web 服务     │
    └─────────────────────────────────────────────────────────────────┘
+   
+   使用方式:
+       from templates.web_server import AsyncWebServerTemplate, Request, Response
+       
+       server = AsyncWebServerTemplate(host="localhost", port=8080)
+       
+       @server.route("/")
+       async def index(request: Request) -> Response:
+           return Response.json({"message": "Hello World"})
+       
+       import asyncio
+       asyncio.run(server.start())
 
-2. 调度方式
-   - threading: 操作系统内核级调度，抢占式调度
-   - multiprocessing: 操作系统内核级调度，进程独立调度
-   - asyncio: 用户态协作式调度，由事件循环统一管理
 
-3. 上下文切换
-   ┌────────────────────────────────────────────────────────────────┐
-   │ 线程切换: 中等开销，需要保存/恢复寄存器、栈指针、程序计数器        │
-   │          涉及内核态和用户态切换                                    │
-   ├────────────────────────────────────────────────────────────────┤
-   │ 进程切换: 高开销，除了线程切换的开销外，还需要切换地址空间、页表   │
-   │          以及刷新 TLB（Translation Lookaside Buffer）            │
-   ├────────────────────────────────────────────────────────────────┤
-   │ 协程切换: 极低开销，只需要保存/恢复少量寄存器和栈信息              │
-   │          完全在用户态完成，无内核态切换                            │
-   └────────────────────────────────────────────────────────────────┘
+2. 数据处理模板 (templates/data_processing.py)
+   ┌─────────────────────────────────────────────────────────────────┐
+   │ ParallelDataProcessor    - 基于进程池的并行数据处理             │
+   │ DistributedDataProcessor - 基于多进程队列的流水线处理           │
+   └─────────────────────────────────────────────────────────────────┘
+   
+   使用方式:
+       from templates.data_processing import ParallelDataProcessor, create_data_chunks
+       
+       def process_data(chunk):
+           # 你的数据处理逻辑
+           return [x * 2 for x in chunk]
+       
+       data = list(range(10000))
+       chunks = list(create_data_chunks(data, chunk_size=1000))
+       
+       processor = ParallelDataProcessor(
+           processor_func=process_data,
+           num_workers=4,
+       )
+       
+       results = processor.process(iter(chunks))
 
-4. 内存共享模型
-   - threading: 共享同一进程的地址空间，需要使用 Lock/RLock/Semaphore 等同步
-   - multiprocessing: 独立地址空间，需要通过 Queue/Pipe/Manager/共享内存 通信
-   - asyncio: 单线程内共享状态，无竞争条件（除非使用线程池）
 
-================================================================================
+3. 定时任务模板 (templates/scheduled_tasks.py)
+   ┌─────────────────────────────────────────────────────────────────┐
+   │ SchedulerTemplate      - 基于 Threading 的传统定时任务调度器    │
+   │ AsyncSchedulerTemplate - 基于 Asyncio 的异步定时任务调度器      │
+   └─────────────────────────────────────────────────────────────────┘
+   
+   使用方式:
+       from templates.scheduled_tasks import SchedulerTemplate
+       import time
+       
+       def my_task(name):
+           print(f"Task executed: {name}")
+       
+       scheduler = SchedulerTemplate(max_workers=5)
+       
+       # 定时执行 (每 1 秒一次, 最多 5 次)
+       scheduler.add_task(
+           my_task,
+           interval=1.0,
+           args=("Periodic Task",),
+           max_runs=5,
+       )
+       
+       # 延迟执行 (2 秒后)
+       scheduler.add_task(
+           my_task,
+           delay=2.0,
+           args=("Delayed Task",),
+       )
+       
+       scheduler.start()
+       time.sleep(10)
+       scheduler.stop()
 
-二、性能差异分析
 
-CPU 密集型任务预期表现：
-  1. Multiprocessing (最佳) - 真正的多核并行
-  2. Threading (差) - GIL 限制，串行执行 + 切换开销
-  3. Asyncio (最差) - 单线程串行执行
-
-IO 密集型任务预期表现：
-  1. Asyncio (最佳) - 极低的上下文切换开销
-  2. Threading (良好) - 比协程开销大，但也能有效并发
-  3. Multiprocessing (一般) - 进程创建开销大，对于短 IO 任务不划算
-
-================================================================================
-
-三、典型瓶颈
-
-Threading 瓶颈：
-  - GIL 导致 CPU 密集型任务无法真正并行
-  - 线程数量过多时，上下文切换开销显著增加
-  - 默认线程栈大小（通常 8MB）限制了最大线程数
-
-Multiprocessing 瓶颈：
-  - 进程创建和销毁开销大
-  - 进程间通信（IPC）开销高
-  - 内存占用大（每个进程有独立的内存空间）
-
-Asyncio 瓶颈：
-  - CPU 密集型代码会阻塞整个事件循环
-  - 需要异步版本的库（如 aiohttp 代替 requests）
-  - 调试困难，错误堆栈不直观
-
-================================================================================
-
-四、适用场景与选型建议
-
-什么时候用 Threading？
-  ✓ IO 密集型任务，且已有同步代码库
-  ✓ 需要在多个任务间共享状态
-  ✓ 任务数量适中（几十到几百个）
-  ✗ CPU 密集型任务
-  ✗ 需要极高并发（几千上万连接）
-
-什么时候用 Multiprocessing？
-  ✓ CPU 密集型任务（科学计算、图像处理、数据处理）
-  ✓ 需要利用多核 CPU
-  ✓ 任务间相对独立，不需要频繁通信
-  ✗ 高频 IO 任务（进程创建开销大）
-  ✗ 需要频繁共享数据的场景
-
-什么时候用 Asyncio？
-  ✓ 高并发 IO 任务（Web 服务器、爬虫、数据库连接池）
-  ✓ 需要处理数千甚至数万并发连接
-  ✓ 已有成熟的异步生态库支持
-  ✗ CPU 密集型任务
-  ✗ 需要使用大量同步阻塞库的场景
-
-混合模式（推荐用于复杂场景）：
-  - asyncio + ThreadPoolExecutor: 用于需要调用同步阻塞库的场景
-  - asyncio + ProcessPoolExecutor: 用于需要在 IO 循环中处理 CPU 任务
-  - multiprocessing + threading: 每个进程内部使用多线程处理 IO
-
-================================================================================
-"""
-    print(report)
+运行模板演示:
+    python -m templates.web_server          # Async Web 服务器演示
+    python -m templates.web_server threaded # Threaded Web 服务器演示
+    python -m templates.data_processing     # 并行数据处理演示
+    python -m templates.data_processing distributed # 流水线处理演示
+    python -m templates.scheduled_tasks     # 定时任务演示
+    python -m templates.scheduled_tasks async # 异步定时任务演示
+""")
 
 
 def main():
     multiprocessing.freeze_support()
     
-    print("\n" + "="*80)
-    print("Python 并发模型对比测试")
-    print("="*80)
-    
-    system_info = get_system_info()
-    print(f"\n系统信息:")
-    print(f"  Python 版本: {system_info['python_version'].split()[0]}")
-    print(f"  CPU 核心数: {system_info['cpu_count']}")
-    print(f"  平台: {system_info['platform']}")
-    
-    NUM_TASKS = 10
-    CPU_N = 5_000_000
-    IO_DELAY = 0.1
-    
-    print(f"\n测试参数:")
-    print(f"  任务数量: {NUM_TASKS}")
-    print(f"  CPU 任务复杂度: {CPU_N:,} 次循环")
-    print(f"  IO 延迟: {IO_DELAY} 秒")
-    
-    runner = BenchmarkRunner()
-    
-    run_threading_benchmarks(
-        runner,
-        num_tasks=NUM_TASKS,
-        cpu_n=CPU_N,
-        io_delay=IO_DELAY
-    )
-    
-    run_multiprocessing_benchmarks(
-        runner,
-        num_tasks=NUM_TASKS,
-        cpu_n=CPU_N,
-        io_delay=IO_DELAY
-    )
-    
-    run_asyncio_benchmarks(
-        runner,
-        num_tasks=NUM_TASKS,
-        cpu_n=CPU_N,
-        io_delay=IO_DELAY
-    )
-    
-    runner.print_summary()
-    
-    print_comparison_report()
+    if len(sys.argv) > 1:
+        command = sys.argv[1]
+        
+        if command == "quick":
+            run_quick_test()
+        elif command == "template":
+            show_template_usage()
+        elif command == "scaling":
+            run_scaling_test()
+        else:
+            print(f"未知命令: {command}")
+            print("可用命令: quick, template, scaling")
+    else:
+        run_full_comparison()
 
 
 if __name__ == "__main__":
